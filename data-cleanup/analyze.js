@@ -77,7 +77,8 @@ export function findIssues(values, formulas, { headers }) {
   const first = headers ? 1 : 0;
   /** @param {number} r @param {number} c */
   const constant = (r, c) => !isFormula(/** @type {string} */ (formulas[r]?.[c]));
-  const width = Math.max(0, ...values.map((row) => row.length));
+  // Not Math.max(...rows): a big table has more rows than a function can take arguments.
+  const width = values.reduce((w, row) => Math.max(w, row.length), 0);
 
   /** @type {CellFix[]} */
   const spaces = [];

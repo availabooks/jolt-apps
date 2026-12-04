@@ -114,7 +114,8 @@ export function looksLikeHeaders(values) {
  * @returns {Frame}
  */
 export function toFrame(values, formats, { name, headers }) {
-  const width = Math.max(0, ...values.map((r) => r.length));
+  // Not Math.max(...rows): a big table has more rows than a function can take arguments.
+  const width = values.reduce((w, r) => Math.max(w, r.length), 0);
   const body = headers ? values.slice(1) : values;
   const bodyFormats = formats ? (headers ? formats.slice(1) : formats) : null;
   const labels = Array.from({ length: width }, (_, c) => (headers ? String(values[0]?.[c] ?? "").trim() : ""));

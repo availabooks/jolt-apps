@@ -124,7 +124,8 @@ async function fixCells(t, issue) {
  */
 async function removeRows(t, issue) {
   const remove = new Set(issue.rows);
-  const firstRow = Math.min(...remove);
+  // A loop, not Math.min(...remove), which runs out of stack when thousands of rows go.
+  const firstRow = [...remove].reduce((a, b) => Math.min(a, b), Infinity);
   await jolt.run(async (context) => {
     const sheet = context.workbook.worksheets.getItem(t.sheet);
     const block = sheet.getRange(t.address);

@@ -29,7 +29,7 @@ The student doesn't need to install R or know R syntax, although they can type t
 
 ## 2. Getting the tool
 
-- R for Excel is a **JOLT** app. JOLT is a platform for small Excel add-ins (https://jolt.availabooks.com/). Students first install JOLT or **JET**, its app runner, in Excel. The instructions are at https://jolt.availabooks.com/docs/install.html.
+- R for Excel is a **JOLT** app. JOLT is a platform for small Excel add-ins (https://jolt.technologylearningcompany.com/). Students first install JOLT or **JET**, its app runner, in Excel. The instructions are at https://jolt.technologylearningcompany.com/docs/install.html.
 - JOLT apps are opened in JET with the **Run** button on Excel's **Home** tab. A student then pastes an **install code** into **Enter a code**, clicks the play button, and clicks **Approve & run**.
 - **Status:** R for Excel is a preview and **doesn't have a public install code yet**. Leave a placeholder for the install code, and confirm it with the book's human author before publication.
 - The tool works in Excel for Windows, Excel for Mac and Excel on the web. Plots on a Mac need a recent version of macOS and Safari (Safari 16.4 or later). Without one, R code runs but plots aren't captured.
@@ -102,7 +102,7 @@ The book may need to explain these rules when students see unexpected results.
 **Column names:** taken from the header row and changed into valid R names. For example, `Ad Spend ($)` becomes `Ad_Spend`, `2024 Sales` becomes `X2024_Sales`, and a blank header becomes `V1`, `V2`, …. The prompt tells the AI both names.
 
 **Limits:**
-- A single data source can have at most **500,000 cells**.
+- A single data source can have at most **2,000,000 cells**.
 - A source with no data rows is rejected.
 
 ### 4.5 Data is read fresh
@@ -113,7 +113,7 @@ The data is **read from the workbook again every time the student clicks Run or 
 
 - "There's no table called "X" any more. Remove … from the data list." The Table was deleted or renamed.
 - "There's no sheet called "X" any more. …" The sheet was deleted or renamed.
-- "… has N cells. The limit is 500,000."
+- "… has N cells. The limit is 2,000,000."
 - "… has no rows of data."
 - "The selection has no data in it."
 
@@ -439,7 +439,7 @@ When writing code for the book, follow the same rules the prompt gives the AI:
 - **A running script can't be interrupted.** Use **Restart R**.
 - **Some CRAN packages aren't available** in webR, especially those that need system libraries.
 - **Plots are pictures,** not native Excel charts.
-- **Data limit:** 500,000 cells per data source.
+- **Data limit:** 2,000,000 cells per data source.
 - **Speed:** the first start is slow because of the 30 MB download. Later starts are quick. Large data or heavy models are slower than desktop R.
 - **No formulas:** results are values, not live formulas. If the data changes, click **Run** again.
 

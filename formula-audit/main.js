@@ -68,7 +68,8 @@ async function scan({ activeOnly = false } = {}) {
           await context.sync();
           return { formulas: range.formulas, formulasR1C1: range.formulasR1C1, values: range.values, valueTypes: /** @type {string[][]} */ (range.valueTypes) };
         });
-        all.push(...auditSheet({ name: s.name, top: s.top + start, left: s.left, ...data }, { from: from - start, to: to - start }));
+        // One at a time, not push(...found): a messy sheet can have more findings than a call can take arguments.
+        for (const f of auditSheet({ name: s.name, top: s.top + start, left: s.left, ...data }, { from: from - start, to: to - start })) all.push(f);
       }
     }
     findings.val = all;

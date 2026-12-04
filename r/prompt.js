@@ -150,6 +150,20 @@ export function rType(c) {
   return { number: "numeric", date: "Date", datetime: "POSIXct", logical: "logical", text: "character" }[c.type];
 }
 
+/**
+ * The smallest and largest of some numbers, in a loop: Math.min(...nums) runs out of stack on a big column.
+ * @param {number[]} nums at least one
+ */
+function range(nums) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const n of nums) {
+    if (n < min) min = n;
+    if (n > max) max = n;
+  }
+  return { min, max };
+}
+
 /** One line about a column: range and mean for numbers, levels for text with few values, NA count. @param {Column} c */
 export function summarize(c) {
   const present = c.values.filter((v) => v !== null);
@@ -158,8 +172,7 @@ export function summarize(c) {
   if (!present.length) return "all NA";
   if (c.type === "number") {
     const nums = /** @type {number[]} */ (present);
-    const min = Math.min(...nums);
-    const max = Math.max(...nums);
+    const { min, max } = range(nums);
     const mean = nums.reduce((a, b) => a + b, 0) / nums.length;
     const distinct = new Set(nums).size;
     const few = distinct <= 6 ? `; ${distinct} distinct values` : "";
@@ -168,7 +181,8 @@ export function summarize(c) {
   if (c.type === "date" || c.type === "datetime") {
     const nums = /** @type {number[]} */ (present);
     const withTime = c.type === "datetime";
-    return `${serialToISO(Math.min(...nums), withTime)} to ${serialToISO(Math.max(...nums), withTime)}${missing}`;
+    const { min, max } = range(nums);
+    return `${serialToISO(min, withTime)} to ${serialToISO(max, withTime)}${missing}`;
   }
   if (c.type === "logical") {
     const t = present.filter((v) => v === true).length;

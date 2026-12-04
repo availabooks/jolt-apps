@@ -17,6 +17,7 @@ import {
 } from "./data.js";
 import { EXAMPLES, pickColumns } from "./examples.js";
 import { markdownToHtml } from "./markdown.js";
+import { popOut } from "./popout.js";
 import { buildReport, reportHtml } from "./report.js";
 import { buildFixPrompt, buildInterpretPrompt, buildPrompt, extractCode, splitReply } from "./prompt.js";
 import { bindFrames, ensurePackages, restartR, runCode, startR } from "./rsession.js";
@@ -27,6 +28,9 @@ import { bindFrames, ensurePackages, restartR, runCode, startR } from "./rsessio
  * The idea is that the user's own AI assistant writes the R code. This app reads the data, builds a
  * prompt that describes it, runs the code that comes back, and writes the tables and plots to sheets.
  *
+ * Each tab has its own view, kept while the panel is open. Any tab can be moved into a window of its own
+ * (popout.js), so another analysis can stay in sight while you work.
+ *
  * How it talks to Excel: every Office call goes through `jolt.run(async (context) => …)`, which is
  * Excel.run. R runs in a web worker (webR); see rsession.js.
  */
@@ -35,7 +39,7 @@ const { main, header, h1, h2, h3, p, button, label, input, textarea, select, opt
   van.tags;
 
 /** Larger blocks are slow to read and to send to R. */
-const MAX_CELLS = 500_000;
+const MAX_CELLS = 2_000_000;
 /** Plots are inserted into Excel at this width, in points. */
 const PLOT_WIDTH = 480;
 
@@ -45,36 +49,38 @@ const PLOT_WIDTH = 480;
  * @typedef {import("./data.js").Block} Block
  * @typedef {import("./data.js").Grid} Grid
  * @typedef {import("./rsession.js").ConsoleLine} ConsoleLine
+ * @typedef {import("./popout.js").Popped} Popped
  * @typedef {{ id: string, name: string, kind: "table" | "range", table?: string, sheet?: string, address?: string, headers: boolean }} Source
  *   Where a data frame comes from: an Excel Table (which can grow) or a fixed range.
  * @typedef {{ console: ConsoleLine[], plots: string[], outputs: Output[], error: string | null, ms: number, code: string, ranAt: Date }} Result
  *   plots are PNG data URLs
  * @typedef {{ id: string, name: string, description: string, sources: Source[], question: string, includeSample: boolean, code: string, explanation: string, interpretation: string }} Analysis
  *   One tab: everything the user has set up for one analysis. Saved in the workbook.
+ * @template T @typedef {{ val: T }} State
+ * @typedef {{
+ *   a: Analysis, sources: State<Source[]>, description: State<string>, question: State<string>, explanation: State<string>,
+ *   interpretation: State<string>, includeSample: State<boolean>, promptText: State<string>, result: State<Result | null>,
+ *   editingExplanation: State<boolean>, editingInterpretation: State<boolean>, editor: HTMLTextAreaElement, element: HTMLElement
+ * }} AnalysisTab
+ *   A tab's view and its states. explanation and interpretation are the AI's Markdown. The results and prompt are for this session only.
  */
 
-/**
- * Tabs. The states below (description, sources, question, includeSample, explanation, interpretation, promptText, result) and the code box always
- * hold the active tab. Switching tabs copies them into the tab's record and loads the other tab's.
- */
 const analyses = van.state(/** @type {Analysis[]} */ ([]));
+/** The tab shown in the task pane. */
 const activeId = van.state("");
-/** Each tab's last results and prompt, for this session only: they aren't saved in the workbook. */
-const session = new Map(/** @type {[string, { result: Result | null, promptText: string }][]} */ ([]));
+/** Each tab's view, by id. */
+const views = new Map(/** @type {[string, AnalysisTab][]} */ ([]));
+/** Tabs in windows of their own, by id. */
+const popped = van.state(/** @type {Record<string, Popped>} */ ({}));
+/** Where each tab's view sits in the task pane, by id. */
+const slots = new Map(/** @type {[string, HTMLElement][]} */ ([]));
+/** The task pane's area that holds the tabs' views. */
+let tabBody = /** @type {HTMLElement | null} */ (null);
 
 const rStatus = van.state(/** @type {{ state: "starting" | "ready" | "failed", text: string }} */ ({ state: "starting", text: "" }));
-const sources = van.state(/** @type {Source[]} */ ([]));
+/** Every tab's data frames, by source id. */
 const frames = van.state(/** @type {Record<string, Frame>} */ ({}));
 const tables = van.state(/** @type {string[]} */ ([]));
-const description = van.state("");
-const question = van.state("");
-/** The AI's Markdown explanation of why its code fits the question. */
-const explanation = van.state("");
-/** The AI's Markdown interpretation of the results. */
-const interpretation = van.state("");
-const includeSample = van.state(true);
-const promptText = van.state("");
-const result = van.state(/** @type {Result | null} */ (null));
 const busy = van.state("");
 let rVersion = "";
 let helpers = "";
@@ -143,45 +149,45 @@ async function readTables() {
   });
 }
 
-/** Add the selected data (or the Table it's in) as a data frame. */
-async function addSelection() {
+/** Add the selected data (or the Table it's in) as a data frame. @param {AnalysisTab} t */
+async function addSelection(t) {
   await work("Reading the selection…", async () => {
     const block = await selectedBlock();
-    const inTable = (await readTables()).find((t) => t.address === block.address);
-    if (inTable) return addSource({ kind: "table", table: inTable.name, headers: true }, inTable.name);
+    const inTable = (await readTables()).find((x) => x.address === block.address);
+    if (inTable) return addSource(t, { kind: "table", table: inTable.name, headers: true }, inTable.name);
     const [sheet, address] = splitAddress(block.address);
     const { values } = await readRange({ id: "", name: "", kind: "range", sheet, address, headers: false });
-    await addSource({ kind: "range", sheet, address, headers: looksLikeHeaders(values) }, sheet);
+    await addSource(t, { kind: "range", sheet, address, headers: looksLikeHeaders(values) }, sheet);
   });
 }
 
-/** @param {string} name */
-async function addTable(name) {
-  await work("Reading the table…", () => addSource({ kind: "table", table: name, headers: true }, name));
+/** @param {AnalysisTab} t @param {string} name */
+async function addTable(t, name) {
+  await work("Reading the table…", () => addSource(t, { kind: "table", table: name, headers: true }, name));
 }
 
-/** @param {Omit<Source, "id" | "name">} source @param {string} suggested */
-async function addSource(source, suggested) {
-  const taken = sources.val.map((s) => s.name);
+/** @param {AnalysisTab} t @param {Omit<Source, "id" | "name">} source @param {string} suggested */
+async function addSource(t, source, suggested) {
+  const taken = t.sources.val.map((s) => s.name);
   const name = uniqueNames([...taken, rName(suggested, "data")]).at(-1) ?? "data";
   const s = { ...source, id: crypto.randomUUID(), name };
   await readFrame(s);
-  sources.val = [...sources.val, s];
+  t.sources.val = [...t.sources.val, s];
   await save();
   void refreshTables();
 }
 
-/** @param {string} id @param {Partial<Source>} change */
-async function updateSource(id, change) {
-  sources.val = sources.val.map((s) => (s.id === id ? { ...s, ...change } : s));
+/** @param {AnalysisTab} t @param {string} id @param {Partial<Source>} change */
+async function updateSource(t, id, change) {
+  t.sources.val = t.sources.val.map((s) => (s.id === id ? { ...s, ...change } : s));
   await save();
-  const s = sources.val.find((x) => x.id === id);
+  const s = t.sources.val.find((x) => x.id === id);
   if (s) await work("Reading…", async () => void (await readFrame(s)));
 }
 
-/** @param {string} id */
-async function removeSource(id) {
-  sources.val = sources.val.filter((s) => s.id !== id);
+/** @param {AnalysisTab} t @param {string} id */
+async function removeSource(t, id) {
+  t.sources.val = t.sources.val.filter((s) => s.id !== id);
   const { [id]: _, ...rest } = frames.val;
   frames.val = rest;
   await save();
@@ -223,132 +229,142 @@ async function readFrame(s) {
   return frame;
 }
 
-/** Read every source again, so edits in the workbook are included. */
-async function readFrames() {
+/** Read every source of a tab again, so edits in the workbook are included. @param {AnalysisTab} t */
+async function readFrames(t) {
   const out = [];
-  for (const s of sources.val) out.push(await readFrame(s));
+  for (const s of t.sources.val) out.push(await readFrame(s));
   return out;
 }
 
 // ---- Prompts ---------------------------------------------------------------------------------------------
 
-async function copyPrompt() {
+/** @param {AnalysisTab} t */
+async function copyPrompt(t) {
   await work("Reading the data…", async () => {
-    const text = buildPrompt({ frames: await readFrames(), question: askedQuestion(), includeSample: includeSample.val, rVersion });
-    await offerText(text, "Prompt copied. Paste it into your AI assistant, then paste its code into the box below.");
+    const text = buildPrompt({ frames: await readFrames(t), question: askedQuestion(t), includeSample: t.includeSample.val, rVersion });
+    await offerText(t, text, "Prompt copied. Paste it into your AI assistant, then paste its code into the box below.");
   });
 }
 
-async function copyFixPrompt() {
-  const r = result.val;
+/** @param {AnalysisTab} t */
+async function copyFixPrompt(t) {
+  const r = t.result.val;
   if (!r?.error) return;
   await work("Reading the data…", async () => {
     const consoleTail = r.console.filter((l) => l.kind !== "error").map((l) => l.text).slice(-15).join("\n");
-    const text = buildFixPrompt({ frames: await readFrames(), code: r.code, error: r.error ?? "", consoleTail, includeSample: includeSample.val, rVersion });
-    await offerText(text, "Copied. Paste it into your AI assistant and run the corrected code it sends back.");
+    const text = buildFixPrompt({ frames: await readFrames(t), code: r.code, error: r.error ?? "", consoleTail, includeSample: t.includeSample.val, rVersion });
+    await offerText(t, text, "Copied. Paste it into your AI assistant and run the corrected code it sends back.");
   });
 }
 
 // ---- Report ----------------------------------------------------------------------------------------------
 
-/** Everything the report needs, from the active tab and its last run. */
-function reportInput() {
-  const r = /** @type {Result} */ (result.val);
+/** Everything the report needs, from a tab and its last run. @param {AnalysisTab} t */
+function reportInput(t) {
+  const r = /** @type {Result} */ (t.result.val);
   return {
-    title: activeAnalysis()?.name ?? "Analysis",
+    title: t.a.name,
     ranAt: r.ranAt,
     rVersion,
     ms: r.ms,
-    question: askedQuestion(),
-    description: description.val,
-    sources: sources.val.map((s) => ({ name: s.name, where: sourceWhere(s), frame: frames.val[s.id] })),
+    question: askedQuestion(t),
+    description: t.description.val,
+    sources: t.sources.val.map((s) => ({ name: s.name, where: sourceWhere(s), frame: frames.val[s.id] })),
     code: r.code,
-    explanation: explanation.val,
+    explanation: t.explanation.val,
     error: r.error,
     consoleLines: consoleText(r.console),
     outputs: r.outputs,
     plots: r.plots.length,
-    interpretation: interpretation.val,
+    interpretation: t.interpretation.val,
   };
 }
 
-async function copyReport() {
-  if (!result.val) return;
-  await offerText(buildReport(reportInput()), "Copied the report. Paste it into a document or a Markdown editor.");
+/** @param {AnalysisTab} t */
+async function copyReport(t) {
+  if (!t.result.val) return;
+  await offerText(t, buildReport(reportInput(t)), "Copied the report. Paste it into a document or a Markdown editor.");
 }
 
-/** Download the report as a web page with the plots in it, which opens in Word and prints to PDF. */
-function downloadReport() {
-  const r = result.val;
+/** Download the report as a web page with the plots in it, which opens in Word and prints to PDF. @param {AnalysisTab} t */
+function downloadReport(t) {
+  const r = t.result.val;
   if (!r) return;
   // The analysis goes in too, as a comment, so importing the report rebuilds the analysis.
-  const html = reportHtml(reportInput(), r.plots, analysisComment(activeJSON().json));
-  downloadFile(`${safeFileName(activeAnalysis()?.name ?? "analysis")} report.html`, html, "text/html", "Copy report");
+  const html = reportHtml(reportInput(t), r.plots, analysisComment(analysisJSON(t).json));
+  downloadFile(`${safeFileName(t.a.name)} report.html`, html, "text/html", "Copy report", docOf(t));
 }
 
-/** Copy a prompt that asks the AI to interpret the last run's results. */
-async function copyInterpretPrompt() {
-  const r = result.val;
+/** Copy a prompt that asks the AI to interpret the last run's results. @param {AnalysisTab} t */
+async function copyInterpretPrompt(t) {
+  const r = t.result.val;
   if (!r) return;
   const text = buildInterpretPrompt({
-    question: askedQuestion(),
+    question: askedQuestion(t),
     consoleLines: consoleText(r.console),
     results: r.outputs.map((o) => ({ name: o.name, rows: outputGrid(o).values })),
     plots: r.plots.length,
     error: r.error,
   });
-  await offerText(text, "Copied. Paste it into the same AI conversation that wrote the R code, then paste its answer below.");
+  await offerText(t, text, "Copied. Paste it into the same AI conversation that wrote the R code, then paste its answer below.");
 }
 
-/** Copy text to the clipboard. If the task pane won't allow it, show the text to copy by hand. @param {string} text @param {string} done */
-async function offerText(text, done) {
-  promptText.val = text;
-  if (await copyText(text)) jolt.notify(done, "success");
+/**
+ * Copy text to the clipboard. If the task pane won't allow it, show the text to copy by hand.
+ * @param {AnalysisTab} t @param {string} text @param {string} done
+ */
+async function offerText(t, text, done) {
+  t.promptText.val = text;
+  if (await copyText(text, docOf(t))) jolt.notify(done, "success");
   else {
-    const box = /** @type {HTMLTextAreaElement | null} */ (jolt.$(".prompt-text"));
-    box?.focus();
-    box?.select();
+    // The box is drawn after this state change, so it's looked for afterwards.
+    setTimeout(() => {
+      const box = /** @type {HTMLTextAreaElement | null} */ (t.element.querySelector(".prompt-text"));
+      box?.focus();
+      box?.select();
+    });
     jolt.notify("Couldn't reach the clipboard. The prompt is selected below: press Ctrl+C (⌘C on a Mac).", "info");
   }
 }
 
-/** @param {string} text */
-async function copyText(text) {
+/** @param {string} text @param {Document} doc the document of the button pressed, which may be a popped-out window's */
+async function copyText(text, doc) {
   try {
-    await navigator.clipboard.writeText(text);
+    await (doc.defaultView ?? window).navigator.clipboard.writeText(text);
     return true;
   } catch {
     // Some Office task panes block the Clipboard API: fall back to the older copy command.
-    const area = document.createElement("textarea");
+    const area = doc.createElement("textarea");
     area.value = text;
     area.style.position = "fixed";
     area.style.opacity = "0";
-    /** @type {Node} */ (jolt.root ?? document.body).appendChild(area);
+    /** @type {Node} */ (holder(doc)).appendChild(area);
     area.select();
-    const ok = document.execCommand("copy");
+    const ok = doc.execCommand("copy");
     area.remove();
     return ok;
   }
 }
 
+/** Where to put a hidden element in a document: JOLT's root in the panel, the body in a popped-out window. @param {Document} doc */
+const holder = (doc) => (doc === document ? (jolt.root ?? document.body) : doc.body);
+
 // ---- Running code ----------------------------------------------------------------------------------------
 
-/** @type {HTMLTextAreaElement} */
-let editor;
-
-async function run() {
-  const code = extractCode(editor.value);
+/** @param {AnalysisTab} t */
+async function run(t) {
+  const code = extractCode(t.editor.value);
   if (!code.trim()) return jolt.notify("Paste or type some R code first.", "info");
-  if (code !== editor.value) setCode(code);
+  if (code !== t.editor.value) setCode(t, code);
   await work("Reading the data…", async () => {
     await readyR();
     busy.val = "Reading the data…";
-    const data = await readFrames();
+    const data = await readFrames(t);
     await bindFrames(data);
     await ensurePackages(code, (m) => (busy.val = m));
     busy.val = "Running…";
     const r = await runCode(code);
-    result.val = { console: r.console, plots: r.images.map(toPNG), outputs: r.outputs, error: r.error, ms: r.ms, code, ranAt: new Date() };
+    t.result.val = { console: r.console, plots: r.images.map(toPNG), outputs: r.outputs, error: r.error, ms: r.ms, code, ranAt: new Date() };
     void refreshTables();
     const auto = r.outputs.filter((o) => o.sheet || o.cell);
     if (auto.length) {
@@ -368,19 +384,19 @@ function toPNG(image) {
   return canvas.toDataURL("image/png");
 }
 
-/** @param {string} code */
-function setCode(code) {
-  editor.value = code;
+/** @param {AnalysisTab} t @param {string} code */
+function setCode(t, code) {
+  t.editor.value = code;
   void save();
 }
 
-/** @param {number} i */
-async function loadExample(i) {
+/** @param {AnalysisTab} t @param {number} i */
+async function loadExample(t, i) {
   const ex = EXAMPLES[i];
   if (!ex) return;
-  if (editor.value.trim() && !(await jolt.confirm("Replace the code in the box with this example?", { title: ex.title, ok: "Replace" }))) return;
-  const first = sources.val[0] && frames.val[sources.val[0].id];
-  setCode(ex.code(pickColumns(first)));
+  if (t.editor.value.trim() && !(await jolt.confirm("Replace the code in the box with this example?", { title: ex.title, ok: "Replace" }))) return;
+  const s = t.sources.val[0];
+  setCode(t, ex.code(pickColumns(s && frames.val[s.id])));
 }
 
 // ---- Results: R → Excel ----------------------------------------------------------------------------------
@@ -554,9 +570,8 @@ async function insertPlot(plot) {
 const consoleText = (lines) =>
   lines.map((l) => (l.kind === "error" ? `Error: ${l.text}` : l.kind === "warning" ? `Warning: ${l.text}` : l.text)).join("\n").split("\n");
 
-async function consoleToSheet() {
-  const r = result.val;
-  if (!r) return;
+/** @param {Result} r */
+async function consoleToSheet(r) {
   await work("Writing to Excel…", async () => {
     await jolt.run(async (context) => {
       const sheet = await newSheet(context, "R Console");
@@ -567,10 +582,8 @@ async function consoleToSheet() {
   });
 }
 
-/** Everything from the last run on one new sheet: the outputs, the console and the plots. */
-async function sendAll() {
-  const r = result.val;
-  if (!r) return;
+/** Everything from a run on one new sheet: the outputs, the console and the plots. @param {Result} r */
+async function sendAll(r) {
   await work("Writing to Excel…", async () => {
     /** @type {Block[]} */
     const blocks = [{ title: `R output, ${new Date().toLocaleString()}` }];
@@ -590,10 +603,11 @@ async function sendAll() {
 
 // ---- Tabs ------------------------------------------------------------------------------------------------
 
-const activeAnalysis = () => analyses.val.find((a) => a.id === activeId.val);
+/** The question for the AI: what's in "Ask your AI", or the description when that's empty. @param {AnalysisTab} t */
+const askedQuestion = (t) => t.question.val.trim() || t.description.val.trim();
 
-/** The question for the AI: what's in "Ask your AI", or the description when that's empty. */
-const askedQuestion = () => question.val.trim() || description.val.trim();
+/** The document a tab is shown in: the task pane's, or its own window's. @param {AnalysisTab} t */
+const docOf = (t) => t.element.ownerDocument;
 
 /** "Analysis 1", "Analysis 2"… whichever isn't taken. */
 function nextName() {
@@ -604,51 +618,71 @@ function nextName() {
 /** @returns {Analysis} */
 const blankAnalysis = (name = nextName()) => ({ id: crypto.randomUUID(), name, description: "", sources: [], question: "", includeSample: true, code: "", explanation: "", interpretation: "" });
 
-/** Make `a` the active tab: load its record into the states and the code box. @param {Analysis} a */
-function load(a) {
-  activeId.val = a.id;
-  sources.val = a.sources;
-  description.val = a.description ?? "";
-  question.val = a.question;
-  includeSample.val = a.includeSample;
-  explanation.val = a.explanation ?? "";
-  interpretation.val = a.interpretation ?? "";
-  editingExplanation.val = false;
-  editingInterpretation.val = false;
-  if (editor) editor.value = a.code;
-  const kept = session.get(a.id);
-  result.val = kept?.result ?? null;
-  promptText.val = kept?.promptText ?? "";
+/** Make a tab's view and its place in the task pane. @param {Analysis} a */
+function createView(a) {
+  /** @type {AnalysisTab} */
+  const t = /** @type {any} */ ({
+    a,
+    sources: van.state(a.sources ?? []),
+    description: van.state(a.description ?? ""),
+    question: van.state(a.question ?? ""),
+    explanation: van.state(a.explanation ?? ""),
+    interpretation: van.state(a.interpretation ?? ""),
+    includeSample: van.state(a.includeSample !== false),
+    promptText: van.state(""),
+    result: van.state(null),
+    editingExplanation: van.state(false),
+    editingInterpretation: van.state(false),
+  });
+  t.element = AnalysisView(t);
+  views.set(a.id, t);
+  addSlot(a.id, t.element);
+  return t;
 }
 
-/** Keep the active tab's states before showing another tab. */
-function leave() {
-  capture();
-  session.set(activeId.val, { result: result.val, promptText: promptText.val });
+/** The place in the task pane where a tab's view sits, or says it's in a window of its own. @param {string} id @param {HTMLElement} element */
+function addSlot(id, element) {
+  const slot = div({ class: "tab-slot", hidden: () => activeId.val !== id }, () => (popped.val[id] ? PoppedNote(id) : span()), element);
+  slots.set(id, slot);
+  tabBody?.append(slot);
 }
 
-/** Read the active tab's sources that haven't been read yet, to show their columns. Problems are reported when the data is next used. */
-async function readSources() {
-  for (const s of sources.val) if (!frames.val[s.id]) await readFrame(s).catch(() => {});
+/** Shown in the task pane for a tab that's in a window of its own. @param {string} id */
+const PoppedNote = (id) =>
+  div(
+    { class: "panel popped-note" },
+    p(`${tabName(id)} is open in its own window.`),
+    div({ class: "toolbar" }, button({ class: "primary", onclick: () => popped.val[id]?.focus() }, "Show the window"), button({ onclick: () => popped.val[id]?.close() }, "Put it back here")),
+  );
+
+/** @param {string} id */
+const tabName = (id) => analyses.val.find((a) => a.id === id)?.name ?? "This analysis";
+
+/** Read a tab's sources that haven't been read yet, to show their columns. Problems are reported when the data is next used. @param {AnalysisTab} t */
+async function readSources(t) {
+  for (const s of t.sources.val) if (!frames.val[s.id]) await readFrame(s).catch(() => {});
 }
 
 /** @param {string} id */
 async function switchTab(id) {
-  const a = analyses.val.find((x) => x.id === id);
-  if (!a || id === activeId.val || busy.val) return;
-  leave();
-  load(a);
+  if (popped.val[id]) {
+    popped.val[id].focus();
+    return;
+  }
+  if (id === activeId.val || busy.val) return;
+  activeId.val = id;
   await save();
-  await readSources();
+  const t = views.get(id);
+  if (t) await readSources(t);
 }
 
 /** Add a tab and show it. @param {Analysis} a */
 async function openTab(a) {
-  leave();
   analyses.val = [...analyses.val, a];
-  load(a);
+  const t = createView(a);
+  activeId.val = a.id;
   await save();
-  await readSources();
+  await readSources(t);
 }
 
 /** @param {string} id */
@@ -660,59 +694,96 @@ async function closeTab(id) {
     { title: "Close analysis", ok: "Close" },
   );
   if (!ok) return;
-  capture();
+  popped.val[id]?.close();
   const i = analyses.val.findIndex((x) => x.id === id);
   if (i < 0) return;
-  const gone = new Set(analyses.val[i].sources.map((s) => s.id));
+  const gone = new Set((views.get(id)?.sources.val ?? a.sources).map((s) => s.id));
   analyses.val = analyses.val.filter((x) => x.id !== id);
-  session.delete(id);
+  views.delete(id);
+  slots.get(id)?.remove();
+  slots.delete(id);
   frames.val = Object.fromEntries(Object.entries(frames.val).filter(([k]) => !gone.has(k)));
-  if (id === activeId.val) load(analyses.val[Math.min(i, analyses.val.length - 1)]);
+  if (activeId.val === id) activeId.val = paneTab(analyses.val[Math.min(i, analyses.val.length - 1)].id);
   await save();
-  await readSources();
 }
 
-async function renameTab(id = activeId.val) {
+/** `id` if it's in the task pane, otherwise the first tab that is (or `id` if every tab is in a window). @param {string} id */
+function paneTab(id) {
+  if (!popped.val[id]) return id;
+  return analyses.val.map((a) => a.id).find((x) => !popped.val[x]) ?? id;
+}
+
+/** @param {string} id */
+async function renameTab(id) {
   const a = analyses.val.find((x) => x.id === id);
   if (!a) return;
   const name = (await jolt.prompt("Name this analysis.", a.name, { title: "Rename analysis", ok: "Rename" }))?.trim();
   if (!name || name === a.name) return;
-  analyses.val = analyses.val.map((x) => (x === a ? { ...x, name: name.slice(0, 60) } : x));
+  // The record is shared with its view, so it's changed in place.
+  a.name = name.slice(0, 60);
+  analyses.val = [...analyses.val];
+  popped.val[id]?.setTitle(a.name);
   await save();
 }
 
-/** The active tab as an analysis file. */
-function activeJSON() {
-  capture();
-  const a = /** @type {Analysis} */ (activeAnalysis());
-  return { json: serializeAnalysis(a), file: analysisFileName(a.name) };
+/** Move a tab into a window of its own. The task pane shows another tab meanwhile. @param {string} id */
+async function popOutTab(id) {
+  if (popped.val[id]) return popped.val[id].focus();
+  const t = views.get(id);
+  if (!t) return;
+  const handle = await popOut({ element: t.element, title: t.a.name, name: id, onClose: () => dock(id, t.element) });
+  popped.val = { ...popped.val, [id]: handle };
+  if (activeId.val === id) activeId.val = paneTab(id);
+}
+
+/** Put a tab back in the task pane, after its window closed. @param {string} id @param {HTMLElement} element */
+function dock(id, element) {
+  const { [id]: _, ...rest } = popped.val;
+  popped.val = rest;
+  // A tab closed while it was out has no slot any more.
+  slots.get(id)?.append(element);
+}
+
+/** A tab as an analysis file. @param {AnalysisTab} t */
+function analysisJSON(t) {
+  capture(t);
+  return { json: serializeAnalysis(t.a), file: analysisFileName(t.a.name) };
 }
 
 /**
  * Save text as a file on the user's computer. Some Office task panes ignore downloads without telling us,
  * so the message says what to do if nothing arrives.
  * @param {string} file @param {string} text @param {string} type @param {string} fallback the button to use instead
+ * @param {Document} doc the document of the button pressed
  */
-function downloadFile(file, text, type, fallback) {
+function downloadFile(file, text, type, fallback, doc) {
   const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
-  const link = document.createElement("a");
+  const link = doc.createElement("a");
   link.href = url;
   link.download = file;
   link.style.display = "none";
-  /** @type {Node} */ (jolt.root ?? document.body).appendChild(link);
+  /** @type {Node} */ (holder(doc)).appendChild(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
   jolt.notify(`Downloading ${file}. If no file appears, use ${fallback} instead.`, "info");
 }
 
-function downloadTab() {
-  const { json, file } = activeJSON();
-  downloadFile(file, json, "application/json", "Copy as JSON");
-}
-
-async function copyTab() {
-  await offerText(activeJSON().json, "Copied as JSON. Save it in a text file, or paste it into Import in another workbook.");
+/** Ask for a file and return its text, or null if none was chosen. @param {string} accept @param {Document} doc */
+function pickFile(accept, doc) {
+  return new Promise((resolve) => {
+    const picker = doc.createElement("input");
+    picker.type = "file";
+    picker.accept = accept;
+    picker.style.display = "none";
+    picker.onchange = async () => {
+      const file = picker.files?.[0];
+      picker.remove();
+      resolve(file ? await file.text() : null);
+    };
+    /** @type {Node} */ (holder(doc)).appendChild(picker);
+    picker.click();
+  });
 }
 
 /** Open an analysis file in a new tab. @param {string} text */
@@ -727,6 +798,12 @@ async function importText(text) {
   });
 }
 
+/** @param {Document} doc */
+async function importFile(doc) {
+  const text = await pickFile(".json,.html,.htm,application/json,text/html,text/plain", doc);
+  if (text) await importText(text);
+}
+
 async function importPasted() {
   const text = await jolt.prompt("Paste the analysis JSON (from Copy as JSON or a downloaded file), or a whole HTML report.", "", { title: "Import analysis", ok: "Import" });
   if (text?.trim()) await importText(text);
@@ -734,22 +811,21 @@ async function importPasted() {
 
 // ---- Helpers ---------------------------------------------------------------------------------------------
 
-/** Copy the active tab's states into its record. In place: the tab strip only shows names, which don't change here. */
-function capture() {
-  const a = activeAnalysis();
-  if (!a) return;
-  a.sources = sources.val.map(({ id, name, kind, table, sheet, address, headers }) => ({ id, name, kind, table, sheet, address, headers }));
-  a.description = description.val;
-  a.question = question.val;
-  a.includeSample = includeSample.val;
-  a.explanation = explanation.val;
-  a.interpretation = interpretation.val;
-  if (editor) a.code = editor.value;
+/** Copy a tab's states into its record. In place: the tab strip only shows names, which don't change here. @param {AnalysisTab} t */
+function capture(t) {
+  const a = t.a;
+  a.sources = t.sources.val.map(({ id, name, kind, table, sheet, address, headers }) => ({ id, name, kind, table, sheet, address, headers }));
+  a.description = t.description.val;
+  a.question = t.question.val;
+  a.includeSample = t.includeSample.val;
+  a.explanation = t.explanation.val;
+  a.interpretation = t.interpretation.val;
+  if (t.editor) a.code = t.editor.value;
 }
 
 /** Save every tab in the workbook. */
 async function save() {
-  capture();
+  for (const t of views.values()) capture(t);
   await jolt.storage.set("analyses", { tabs: analyses.val, active: activeId.val });
 }
 
@@ -779,15 +855,26 @@ function show(v) {
   return String(v);
 }
 
-// ---- The page --------------------------------------------------------------------------------------------
+// ---- A tab -----------------------------------------------------------------------------------------------
 
 const off = () => !!busy.val;
 
 /** Where a source's data is: "Table Sales" or "Sheet1!A1:D51". @param {Source} s */
 const sourceWhere = (s) => (s.kind === "table" ? `Table ${s.table}` : `${s.sheet}!${s.address}`);
 
-/** @param {Source} s */
-const SourceRow = (s) => {
+/** A text box bound to a state, saved as it's typed. @param {State<string>} state @param {Record<string, any>} props */
+const boundText = (state, props) =>
+  textarea({
+    ...props,
+    value: state,
+    oninput: (/** @type {Event} */ e) => {
+      state.val = /** @type {HTMLTextAreaElement} */ (e.target).value;
+      void save();
+    },
+  });
+
+/** @param {AnalysisTab} t @param {Source} s */
+const SourceRow = (t, s) => {
   const f = frames.val[s.id];
   const where = sourceWhere(s);
   return li(
@@ -801,13 +888,13 @@ const SourceRow = (s) => {
         spellcheck: false,
         onchange: (/** @type {Event} */ e) => {
           const el = /** @type {HTMLInputElement} */ (e.target);
-          const others = sources.val.filter((x) => x.id !== s.id).map((x) => x.name);
+          const others = t.sources.val.filter((x) => x.id !== s.id).map((x) => x.name);
           const name = uniqueNames([...others, rName(el.value, "data")]).at(-1) ?? s.name;
           el.value = name;
-          void updateSource(s.id, { name });
+          void updateSource(t, s.id, { name });
         },
       }),
-      button({ class: "link", title: "Remove", onclick: () => removeSource(s.id), disabled: off }, "✕"),
+      button({ class: "link", title: "Remove", onclick: () => removeSource(t, s.id), disabled: off }, "✕"),
     ),
     small(
       { class: "muted" },
@@ -817,7 +904,7 @@ const SourceRow = (s) => {
         ? label(
             { class: "inline" },
             " · ",
-            input({ type: "checkbox", checked: s.headers, onchange: (/** @type {Event} */ e) => updateSource(s.id, { headers: /** @type {HTMLInputElement} */ (e.target).checked }) }),
+            input({ type: "checkbox", checked: s.headers, onchange: (/** @type {Event} */ e) => updateSource(t, s.id, { headers: /** @type {HTMLInputElement} */ (e.target).checked }) }),
             " headers",
           )
         : "",
@@ -826,15 +913,16 @@ const SourceRow = (s) => {
   );
 };
 
-const DataPanel = () =>
+/** @param {AnalysisTab} t */
+const DataPanel = (t) =>
   details(
     { class: "panel", open: true },
     summary(h2("1. Data")),
     p({ class: "muted" }, "Choose the data R should see. Each becomes a data frame in R, read again from the workbook each time you run."),
-    () => (sources.val.length ? ul({ class: "sources" }, ...sources.val.map(SourceRow)) : p({ class: "muted" }, "No data yet.")),
+    () => (t.sources.val.length ? ul({ class: "sources" }, ...t.sources.val.map((s) => SourceRow(t, s))) : p({ class: "muted" }, "No data yet.")),
     div(
       { class: "toolbar" },
-      button({ onclick: addSelection, disabled: off }, "Add selected data"),
+      button({ onclick: () => addSelection(t), disabled: off }, "Add selected data"),
       () =>
         tables.val.length
           ? select(
@@ -842,58 +930,40 @@ const DataPanel = () =>
                 disabled: off,
                 onchange: (/** @type {Event} */ e) => {
                   const el = /** @type {HTMLSelectElement} */ (e.target);
-                  if (el.value) void addTable(el.value);
+                  if (el.value) void addTable(t, el.value);
                   el.value = "";
                 },
               },
               option({ value: "" }, "Add a table…"),
-              ...tables.val.map((t) => option({ value: t }, t)),
+              ...tables.val.map((name) => option({ value: name }, name)),
             )
           : span(),
     ),
   );
 
-/** Always visible above the numbered sections: what this analysis is about. */
-const DescriptionBox = () =>
-  textarea({
-    class: "description",
-    rows: 2,
-    "aria-label": "Description of this analysis",
-    placeholder: "Description of this analysis: the question you're investigating. For example: Do sales differ between regions? (Used as the question for your AI if you leave that box blank.)",
-    value: description,
-    oninput: (/** @type {Event} */ e) => {
-      description.val = /** @type {HTMLTextAreaElement} */ (e.target).value;
-      void save();
-    },
-  });
-
-const PromptPanel = () =>
+/** @param {AnalysisTab} t */
+const PromptPanel = (t) =>
   details(
     { class: "panel", open: true },
     summary(h2("2. Ask your AI")),
     p({ class: "muted" }, "Describe what you want to find out. The prompt tells your AI assistant about the data and how this R works."),
-    textarea({
+    boundText(t.question, {
       class: "question",
       rows: 3,
       placeholder: () =>
-        description.val.trim()
-          ? `Leave blank to ask the description: ${description.val.trim()}`
+        t.description.val.trim()
+          ? `Leave blank to ask the description: ${t.description.val.trim()}`
           : "For example: Does advertising spend predict sales? Is the difference between regions significant?",
-      value: question,
-      oninput: (/** @type {Event} */ e) => {
-        question.val = /** @type {HTMLTextAreaElement} */ (e.target).value;
-        void save();
-      },
     }),
     div(
       { class: "toolbar" },
-      button({ class: "primary", onclick: copyPrompt, disabled: off }, "Copy prompt"),
+      button({ class: "primary", onclick: () => copyPrompt(t), disabled: off }, "Copy prompt"),
       label(
         input({
           type: "checkbox",
-          checked: includeSample,
+          checked: t.includeSample,
           onchange: (/** @type {Event} */ e) => {
-            includeSample.val = /** @type {HTMLInputElement} */ (e.target).checked;
+            t.includeSample.val = /** @type {HTMLInputElement} */ (e.target).checked;
             void save();
           },
         }),
@@ -901,18 +971,14 @@ const PromptPanel = () =>
       ),
     ),
     () =>
-      promptText.val
-        ? details({ class: "prompt-preview" }, summary(small("Show the prompt")), textarea({ class: "prompt-text", readonly: true, rows: 10, value: promptText.val }))
+      t.promptText.val
+        ? details({ class: "prompt-preview" }, summary(small("Show the prompt")), textarea({ class: "prompt-text", readonly: true, rows: 10, value: t.promptText.val }))
         : span(),
   );
 
-/** True while the explanation or interpretation is being typed or edited; otherwise it's shown formatted. */
-const editingExplanation = van.state(false);
-const editingInterpretation = van.state(false);
-
 /**
  * A box for Markdown from the AI: a text box while it's empty or being edited, otherwise the formatted text.
- * @param {{ text: { val: string }, editing: { val: boolean }, title: string, placeholder: string, extract: (pasted: string) => string }} o
+ * @param {{ text: State<string>, editing: State<boolean>, title: string, placeholder: string, extract: (pasted: string) => string }} o
  *   extract picks the part of a pasted reply to keep
  */
 const MarkdownBox = ({ text, editing, title, placeholder, extract }) => {
@@ -953,19 +1019,20 @@ const MarkdownBox = ({ text, editing, title, placeholder, extract }) => {
   );
 };
 
-/** The AI's explanation, under the code. */
-const ExplanationBox = () =>
+/** The AI's explanation, under the code. @param {AnalysisTab} t */
+const ExplanationBox = (t) =>
   MarkdownBox({
-    text: explanation,
-    editing: editingExplanation,
+    text: t.explanation,
+    editing: t.editingExplanation,
     title: "Why this analysis",
     placeholder: `Paste the AI's "Why this analysis" part here. It's written in Markdown and is shown formatted once you paste it or click away.`,
     // Pasted the whole reply: keep only the explanation part.
-    extract: (t) => splitReply(t).explanation || t,
+    extract: (text) => splitReply(text).explanation || text,
   });
 
-const CodePanel = () => {
-  editor = textarea({
+/** @param {AnalysisTab} t */
+const CodePanel = (t) => {
+  const editor = textarea({
     class: "code",
     rows: 14,
     spellcheck: false,
@@ -973,7 +1040,7 @@ const CodePanel = () => {
     onkeydown: (/** @type {KeyboardEvent} */ e) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
-        void run();
+        void run(t);
       } else if (e.key === "Tab" && !e.shiftKey) {
         e.preventDefault();
         editor.setRangeText("  ", editor.selectionStart, editor.selectionEnd, "end");
@@ -987,28 +1054,29 @@ const CodePanel = () => {
       e.preventDefault();
       editor.setRangeText(reply.code, editor.selectionStart, editor.selectionEnd, "end");
       if (reply.explanation) {
-        explanation.val = reply.explanation;
-        editingExplanation.val = false;
+        t.explanation.val = reply.explanation;
+        t.editingExplanation.val = false;
         jolt.notify("Put the code in the box, and the AI's explanation below it.", "success");
       }
       void save();
     },
     oninput: () => void save(),
   });
-  editor.value = activeAnalysis()?.code ?? "";
+  editor.value = t.a.code ?? "";
+  t.editor = editor;
   return details(
     { class: "panel", open: true },
     summary(h2("3. Run R code")),
     editor,
     div(
       { class: "toolbar" },
-      button({ class: "primary", onclick: run, disabled: off }, "Run"),
+      button({ class: "primary", onclick: () => run(t), disabled: off }, "Run"),
       select(
         {
           disabled: off,
           onchange: (/** @type {Event} */ e) => {
             const el = /** @type {HTMLSelectElement} */ (e.target);
-            void loadExample(Number(el.value));
+            void loadExample(t, Number(el.value));
             el.value = "";
           },
         },
@@ -1017,7 +1085,7 @@ const CodePanel = () => {
       ),
       button({ class: "link", onclick: restart, disabled: off, title: "Start a fresh R session, clearing every variable" }, "Restart R"),
     ),
-    ExplanationBox(),
+    ExplanationBox(t),
   );
 };
 
@@ -1046,8 +1114,9 @@ const OutputCard = (o) => {
   );
 };
 
-const Results = () => {
-  const r = result.val;
+/** @param {AnalysisTab} t */
+const Results = (t) => () => {
+  const r = t.result.val;
   if (!r) return div();
   const shown = r.console.filter((l) => l.text !== "" || l.kind === "out");
   return details(
@@ -1057,7 +1126,7 @@ const Results = () => {
       ? div(
           { class: "error-box" },
           p(span({ class: "error-label" }, "Error: "), r.error),
-          button({ class: "primary", onclick: copyFixPrompt, disabled: off }, "Copy a prompt to fix it"),
+          button({ class: "primary", onclick: () => copyFixPrompt(t), disabled: off }, "Copy a prompt to fix it"),
         )
       : null,
     shown.length ? pre({ class: "console" }, ...shown.map((l) => span({ class: `line ${l.kind}` }, l.kind === "warning" ? `Warning: ${l.text}\n` : l.kind === "error" ? `Error: ${l.text}\n` : `${l.text}\n`))) : null,
@@ -1067,8 +1136,8 @@ const Results = () => {
     r.outputs.length ? ul({ class: "outputs" }, ...r.outputs.map(OutputCard)) : null,
     div(
       { class: "toolbar" },
-      button({ class: "primary", onclick: sendAll, disabled: off }, "Send everything to a new sheet"),
-      shown.length ? button({ onclick: consoleToSheet, disabled: off }, "Console to sheet") : null,
+      button({ class: "primary", onclick: () => sendAll(r), disabled: off }, "Send everything to a new sheet"),
+      shown.length ? button({ onclick: () => consoleToSheet(r), disabled: off }, "Console to sheet") : null,
     ),
     !r.outputs.length && !r.error
       ? small({ class: "muted" }, "Tip: call excel_out(x, \"Title\") in your code to send a table or model result to Excel.")
@@ -1076,11 +1145,8 @@ const Results = () => {
   );
 };
 
-/** The report section shows once there are results and an interpretation. Changes only when that flips, not on every keystroke. */
-const showReport = van.derive(() => !!result.val && !!interpretation.val.trim());
-
-/** The whole analysis as one document. */
-const ReportPanel = () =>
+/** The whole analysis as one document. @param {AnalysisTab} t */
+const ReportPanel = (t) =>
   details(
     { class: "panel", open: true },
     summary(h2("6. Report")),
@@ -1090,8 +1156,8 @@ const ReportPanel = () =>
     ),
     div(
       { class: "toolbar" },
-      button({ class: "primary", onclick: copyReport, disabled: off }, "Copy report"),
-      button({ onclick: downloadReport, disabled: off, title: "A web page with the plots in it" }, "Download .html"),
+      button({ class: "primary", onclick: () => copyReport(t), disabled: off }, "Copy report"),
+      button({ onclick: () => downloadReport(t), disabled: off, title: "A web page with the plots in it" }, "Download .html"),
     ),
     small(
       { class: "muted" },
@@ -1099,8 +1165,8 @@ const ReportPanel = () =>
     ),
   );
 
-/** Shown once there are results: a prompt for the AI to interpret them, and a place for its answer. */
-const InterpretationPanel = () =>
+/** Shown once there are results: a prompt for the AI to interpret them, and a place for its answer. @param {AnalysisTab} t */
+const InterpretationPanel = (t) =>
   details(
     { class: "panel", open: true },
     summary(h2("5. Interpretation")),
@@ -1108,79 +1174,126 @@ const InterpretationPanel = () =>
       { class: "muted" },
       "Copy a prompt containing R's output, and paste it into the same AI conversation that wrote the R code, so the AI already knows your data and question. Then paste its answer below.",
     ),
-    div({ class: "toolbar" }, button({ class: "primary", onclick: copyInterpretPrompt, disabled: off }, "Copy interpretation prompt")),
+    div({ class: "toolbar" }, button({ class: "primary", onclick: () => copyInterpretPrompt(t), disabled: off }, "Copy interpretation prompt")),
     MarkdownBox({
-      text: interpretation,
-      editing: editingInterpretation,
+      text: t.interpretation,
+      editing: t.editingInterpretation,
       title: "The AI's interpretation",
       placeholder: "Paste the AI's interpretation here. It's shown formatted once you paste it or click away.",
-      extract: (t) => t,
+      extract: (text) => text,
     }),
   );
 
-const TabStrip = () => {
-  const picker = input({
-    type: "file",
-    accept: ".json,.html,.htm,application/json,text/html,text/plain",
-    hidden: true,
-    onchange: async (/** @type {Event} */ e) => {
-      const el = /** @type {HTMLInputElement} */ (e.target);
-      const file = el.files?.[0];
-      el.value = "";
-      if (file) await importText(await file.text());
-    },
-  });
+/** Rename, download, copy and import, at the top of each tab. @param {AnalysisTab} t */
+const AnalysisTools = (t) =>
+  div(
+    { class: "toolbar tab-tools" },
+    button({ class: "link", onclick: () => renameTab(t.a.id), disabled: off }, "Rename"),
+    button(
+      {
+        class: "link",
+        onclick: () => {
+          const { json, file } = analysisJSON(t);
+          downloadFile(file, json, "application/json", "Copy as JSON", docOf(t));
+        },
+        disabled: off,
+        title: "Save this analysis's setup as a .json file",
+      },
+      "Download",
+    ),
+    button(
+      {
+        class: "link",
+        onclick: () => offerText(t, analysisJSON(t).json, "Copied as JSON. Save it in a text file, or paste it into Import in another workbook."),
+        disabled: off,
+        title: "Copy this analysis's setup as JSON text",
+      },
+      "Copy as JSON",
+    ),
+    select(
+      {
+        disabled: off,
+        onchange: async (/** @type {Event} */ e) => {
+          const el = /** @type {HTMLSelectElement} */ (e.target);
+          const v = el.value;
+          el.value = "";
+          if (v === "file") await importFile(docOf(t));
+          if (v === "paste") await importPasted();
+        },
+      },
+      option({ value: "" }, "Import…"),
+      option({ value: "file" }, "From a file…"),
+      option({ value: "paste" }, "From pasted JSON…"),
+    ),
+  );
+
+/** @param {AnalysisTab} t */
+function AnalysisView(t) {
+  /** The report section shows once there are results and an interpretation. Changes only when that flips, not on every keystroke. */
+  const showReport = van.derive(() => !!t.result.val && !!t.interpretation.val.trim());
   return div(
+    { class: "analysis-view" },
+    AnalysisTools(t),
+    boundText(t.description, {
+      class: "description",
+      rows: 2,
+      "aria-label": "Description of this analysis",
+      placeholder: "Description of this analysis: the question you're investigating. For example: Do sales differ between regions? (Used as the question for your AI if you leave that box blank.)",
+    }),
+    DataPanel(t),
+    PromptPanel(t),
+    CodePanel(t),
+    () => (busy.val ? p({ class: "status" }, busy.val) : span()),
+    Results(t),
+    () => (t.result.val ? InterpretationPanel(t) : span()),
+    () => (showReport.val ? ReportPanel(t) : span()),
+  );
+}
+
+// ---- The page --------------------------------------------------------------------------------------------
+
+/** One tab in the strip: its name, a button to move it to its own window, and close. @param {Analysis} a */
+const Tab = (a) =>
+  div(
+    { class: () => `tab${activeId.val === a.id ? " active" : ""}${popped.val[a.id] ? " popped" : ""}` },
+    button(
+      {
+        class: "tab-name",
+        role: "tab",
+        "aria-selected": () => String(activeId.val === a.id),
+        title: () => (popped.val[a.id] ? "Open in its own window: click to show it" : "Double-click to rename"),
+        disabled: off,
+        onclick: () => switchTab(a.id),
+        ondblclick: () => renameTab(a.id),
+      },
+      a.name,
+    ),
+    button(
+      {
+        class: "tab-pop",
+        title: () => (popped.val[a.id] ? "Put it back in the panel" : "Open in its own window"),
+        "aria-label": () => (popped.val[a.id] ? `Put ${a.name} back in the panel` : `Open ${a.name} in its own window`),
+        onclick: () => (popped.val[a.id] ? popped.val[a.id].close() : popOutTab(a.id)),
+      },
+      () => (popped.val[a.id] ? "⇲" : "⧉"),
+    ),
+    analyses.val.length > 1 ? button({ class: "tab-close", title: `Close ${a.name}`, disabled: off, onclick: () => closeTab(a.id) }, "✕") : null,
+  );
+
+const TabStrip = () =>
+  div(
     { class: "tabs" },
     () =>
       div(
         { class: "tab-list", role: "tablist" },
-        ...analyses.val.map((a) =>
-          div(
-            { class: () => (a.id === activeId.val ? "tab active" : "tab") },
-            button(
-              {
-                class: "tab-name",
-                role: "tab",
-                "aria-selected": () => String(a.id === activeId.val),
-                title: "Double-click to rename",
-                disabled: off,
-                onclick: () => switchTab(a.id),
-                ondblclick: () => renameTab(a.id),
-              },
-              a.name,
-            ),
-            analyses.val.length > 1 ? button({ class: "tab-close", title: `Close ${a.name}`, disabled: off, onclick: () => closeTab(a.id) }, "✕") : null,
-          ),
-        ),
+        ...analyses.val.map(Tab),
         button({ class: "tab-add", title: "New analysis", disabled: off, onclick: () => openTab(blankAnalysis()) }, "+"),
       ),
-    div(
-      { class: "toolbar tab-tools" },
-      button({ class: "link", onclick: () => renameTab(), disabled: off }, "Rename"),
-      button({ class: "link", onclick: downloadTab, disabled: off, title: "Save this analysis's setup as a .json file" }, "Download"),
-      button({ class: "link", onclick: copyTab, disabled: off, title: "Copy this analysis's setup as JSON text" }, "Copy as JSON"),
-      select(
-        {
-          disabled: off,
-          onchange: (/** @type {Event} */ e) => {
-            const el = /** @type {HTMLSelectElement} */ (e.target);
-            if (el.value === "file") picker.click();
-            if (el.value === "paste") void importPasted();
-            el.value = "";
-          },
-        },
-        option({ value: "" }, "Import…"),
-        option({ value: "file" }, "From a file…"),
-        option({ value: "paste" }, "From pasted JSON…"),
-      ),
-      picker,
-    ),
   );
-};
 
-const App = () =>
-  main(
+const App = () => {
+  tabBody = div({ class: "tab-body" });
+  return main(
     { class: "app" },
     header(
       h1("R for Excel"),
@@ -1188,15 +1301,9 @@ const App = () =>
       () => p({ class: `r-status ${rStatus.val.state}` }, rStatus.val.text, rStatus.val.state === "failed" ? button({ class: "link", onclick: bootR }, " Try again") : ""),
     ),
     TabStrip(),
-    DescriptionBox(),
-    DataPanel(),
-    PromptPanel(),
-    CodePanel(),
-    () => (busy.val ? p({ class: "status" }, busy.val) : span()),
-    Results,
-    () => (result.val ? InterpretationPanel() : span()),
-    () => (showReport.val ? ReportPanel() : span()),
+    tabBody,
   );
+};
 
 async function refreshTables() {
   const names = await readTables().then((ts) => ts.map((t) => t.name), () => []);
@@ -1220,10 +1327,11 @@ export async function autoRun() {
     if (typeof old.code === "string") a.code = old.code;
     analyses.val = [a];
   }
-  load(analyses.val.find((a) => a.id === stored?.active) ?? analyses.val[0]);
+  activeId.val = (analyses.val.find((a) => a.id === stored?.active) ?? analyses.val[0]).id;
   const made = jolt.storage.get("madeSheets");
   if (Array.isArray(made)) for (const m of made) madeSheets.add(String(m));
   van.add(/** @type {Element} */ (jolt.$("#app")), App());
+  for (const a of analyses.val) createView(a);
   if (migrate) {
     await save();
     for (const k of OLD_KEYS) if (jolt.storage.get(k) !== undefined) await jolt.storage.remove(k);
@@ -1231,5 +1339,6 @@ export async function autoRun() {
   // Start R straight away: it takes a while the first time.
   void bootR();
   await refreshTables();
-  await readSources();
+  // Every tab's, so a tab moved to its own window shows its columns too.
+  for (const t of views.values()) await readSources(t);
 }

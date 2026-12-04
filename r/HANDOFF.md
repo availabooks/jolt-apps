@@ -8,7 +8,7 @@ Build a JOLT app for Excel that runs real R in the browser, using **webR**, and 
 
 ## Context
 
-- **JOLT** (https://jolt.availabooks.com/) apps are static sites: `jolt.json`, `index.html`, `styles.css` and ES-module JavaScript, with no build step. Follow the sibling apps in this repo (`../formula-audit`, `../data-cleanup`, `../workbook-map`):
+- **JOLT** (https://jolt.technologylearningcompany.com/) apps are static sites: `jolt.json`, `index.html`, `styles.css` and ES-module JavaScript, with no build step. Follow the sibling apps in this repo (`../formula-audit`, `../data-cleanup`, `../workbook-map`):
   - `main.js` holds the UI, built with VanJS (bundled by JOLT), and makes every Excel call through `jolt.run`.
   - Pure logic goes in a separate module, like `analyze.js` in the sibling apps.
   - `styles.css` uses JET's theme colours so dark mode works.
@@ -69,12 +69,13 @@ The direction changed from this plan: the user's own AI writes the R code, so th
 
 | File | Role |
 | --- | --- |
-| `main.js` | UI and every Excel call: analysis tabs, data sources (Tables or ranges), prompt copy, run, write outputs and plots, download/import of analyses |
+| `main.js` | UI and every Excel call: analysis tabs (each with its own view), data sources (Tables or ranges), prompt copy, run, write outputs and plots, download/import of analyses |
 | `rsession.js` | webR start-up (PostMessage channel), binding data frames, auto-installing packages, `captureR` |
 | `data.js` | Pure: Excel values → typed columns, R names, blocks → cell grid, sheet names, analysis files (`serializeAnalysis`/`parseAnalysis`) |
 | `report.js` | Pure: the full analysis report as Markdown and as self-contained HTML |
 | `markdown.js` | Pure: a small, escaping Markdown → HTML converter for the AI's explanation, interpretation and the report |
 | `prompt.js` | Pure: the AI prompt, the "fix this error" prompt, and extracting code from a pasted AI reply |
+| `popout.js` | Moving a tab into a window of its own (or a floating panel if windows can't be opened), and back. The same module as SQL for Excel's, with its names changed |
 | `examples.js` | Starter analyses that adapt to the first data frame's columns, or use mtcars |
 | `jolt.R` | `excel_out()`, object → blocks (htest, lm, glm, aov, TukeyHSD, tables…), a JSON writer |
 | `vendor/webr.mjs` | webR 0.6.0 loader (67 KB). R 4.6.0 itself downloads from webr.r-wasm.org |
@@ -106,3 +107,14 @@ The UI was also smoke-tested against a fake Excel context.
 - Download writes `<name>.r-analysis.json` (`format: "r-for-excel-analysis"`, `version: 1`). It holds the setup only, with no results and no source ids. Import opens the file in a new tab. "Copy as JSON" and "From pasted JSON" are fallbacks for task panes that block downloads or file pickers.
 - Sheets the app creates have gridlines off. Data cells get light grey borders in place of gridlines.
 - Not yet verified in a real task pane: tab switching, migration, and whether downloads work in WebView2, WKWebView and Excel on the web.
+
+## Update (2026-10-24): pop-out tabs
+
+Ported from SQL for Excel (`../sql`, see its HANDOFF "Pop-out").
+- Each tab now has its own view and states (`AnalysisTab` in `main.js`, made by `createView`), instead of one set of states that was swapped on tab switch. All views stay in the page; the task pane shows the active one (`activeId`), and the rest are hidden in their slots. Results and prompts still last for the session only. Data frames (`frames`) are shared, keyed by source id. All tabs still share one R session and one `busy` status, so only one thing runs at a time.
+- Every tab has a ⧉ button that moves it into a **window of its own** (`popout.js`). The element itself moves, so its event handlers and VanJS bindings keep running in the task pane's window. The pane shows another tab, and a note with **Show the window** / **Put it back here** if a popped tab is chosen. Closing the window, **Put back in the panel**, or the tab's ⇲ button puts it back. Closing the task pane closes its windows.
+- Rename, Download, Copy as JSON and Import moved from under the tab strip into each tab's view, so they work in a popped-out window. Copy, Download and file picking use the document the tab is in. `jolt.notify`, `jolt.confirm` and `jolt.prompt` still appear in the task pane.
+- In a window, plots sit side by side when there's room, and the console can be taller.
+- **Fallback:** if `window.open` gives nothing, or a window the app can't draw in, the tab floats in a panel over the task pane, which can be dragged, resized and docked.
+- On opening, every tab's sources are read (not only the active tab's), so a tab popped out without being shown first lists its columns.
+- Tested in headless Edge with a fake `jolt`: pop out, edit in the window (saved), rename, dock, switch tabs, and the floating-panel fallback. Not yet tested in a real task pane: same open questions as SQL for Excel's item 3 (does `window.open("")` give a same-origin window in WebView2, WKWebView and Excel on the web).

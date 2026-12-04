@@ -1,0 +1,1243 @@
+/* Colours come from JET's own theme (so dark mode works), with fallbacks for other hosts. */
+.app {
+  --fg: var(--jolt-fg, #1f1f1f);
+  --muted: var(--jolt-fg-2, #5c5c5c);
+  --line: var(--jolt-border, #d6d6d6);
+  --soft: var(--jolt-bg-2, #f5f5f5);
+  --bg: var(--jolt-bg, #ffffff);
+  --accent: #2165b6;
+  --ok: var(--jolt-ok, #107c10);
+  --bad: var(--jolt-error, #c42b1c);
+  --warn: #9d5d00;
+  /* The glow on the builder's diagram round what the query uses: unlike --accent, which marks a selection. */
+  --glow: #e0a100;
+  --mono: Consolas, "Cascadia Mono", Menlo, monospace;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  color: var(--fg);
+  font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+.app h1 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+.app h2 {
+  display: inline;
+  margin: 0;
+  font-size: 14px;
+}
+.app p {
+  margin: 0;
+}
+.app .muted,
+.app .status {
+  color: var(--muted);
+}
+/* What the app is doing: a spinner, the step, and a bar for "Table 2 of 5". Kept in view at the bottom. */
+.app .busy {
+  position: sticky;
+  bottom: 8px;
+  z-index: 15;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.12);
+}
+.app .spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: app-spin 0.8s linear infinite;
+}
+@keyframes app-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app .spinner {
+    animation-duration: 2.4s;
+  }
+}
+.app .busy-body {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+.app .busy-text {
+  overflow-wrap: anywhere;
+}
+.app .busy-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.app .busy-track {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--soft);
+}
+.app .busy-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.app .db-status {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.app .db-status.ready {
+  color: var(--ok);
+}
+.app .db-status.failed {
+  color: var(--bad);
+}
+.app .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.app button,
+.app select {
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--soft);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.app button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+/* A dialog in a popped-out tab's window (see promptIn in ui.js), drawn as JOLT draws its own in the task pane. */
+.app .dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgb(0 0 0 / 0.35);
+}
+.app .dialog {
+  width: min(100%, 360px);
+  padding: 16px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.3);
+}
+.app .dialog h2 {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.app .dialog p {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+}
+.app .dialog-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.app .dialog-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+/* The builder's WHERE dialog: a row for each choice, and the condition as SQL. */
+.app .where-dialog {
+  width: min(100%, 400px);
+}
+.app .where-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.app .where-row .dialog-input {
+  flex: 1;
+  min-width: 0;
+}
+.app .where-preview code {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.app .dialog-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+/* For a step that can't be undone, like Clear model. */
+.app button.danger {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: #fff;
+}
+.app button.link {
+  padding: 2px 4px;
+  border: none;
+  background: none;
+  color: var(--accent);
+}
+.app button:disabled,
+.app select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.app textarea,
+.app input.sql-name {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.app textarea {
+  resize: vertical;
+}
+.app textarea.code,
+.app textarea.prompt-text,
+.app input.sql-name {
+  font: 12px/1.45 var(--mono);
+}
+.app textarea.code {
+  tab-size: 2;
+  white-space: pre;
+}
+
+/* Tabs: one per analysis */
+.app .tabs {
+  display: grid;
+  gap: 4px;
+}
+.app .tab-list {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* The line under the tabs is drawn inside the strip, so the active tab can cover it without overflowing. */
+  box-shadow: inset 0 -1px var(--line);
+}
+.app .tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px 6px 0 0;
+  background: var(--soft);
+}
+.app .tab.active {
+  border-bottom-color: var(--bg);
+  background: var(--bg);
+}
+.app .tab button {
+  border: none;
+  border-radius: 0;
+  background: none;
+}
+.app .tab-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app .tab.active .tab-name {
+  font-weight: 600;
+}
+.app .tab .tab-close {
+  margin-right: 4px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.app .tab-add {
+  flex: none;
+  margin-bottom: 2px;
+  padding: 2px 10px;
+}
+.app .tab-tools {
+  gap: 4px 8px;
+  font-size: 12px;
+}
+.app .tab-tools select {
+  padding: 2px 6px;
+}
+
+/* Sections */
+.app .panel {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.app .panel > summary {
+  cursor: pointer;
+}
+.app .panel:not([open]) {
+  gap: 0;
+}
+.app .panel > * + * {
+  margin-top: 8px;
+}
+
+/* The analysis description, above the sections */
+.app textarea.description {
+  font-size: 14px;
+}
+
+/* The AI's explanation and interpretation, shown as formatted Markdown */
+.app .markdown-box {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.app .markdown-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.app h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.app [hidden] {
+  display: none !important;
+}
+.app .markdown {
+  overflow-x: auto;
+  line-height: 1.5;
+}
+.app .markdown > :first-child {
+  margin-top: 0;
+}
+.app .markdown > :last-child {
+  margin-bottom: 0;
+}
+.app .markdown h1,
+.app .markdown h2,
+.app .markdown h3,
+.app .markdown h4,
+.app .markdown h5,
+.app .markdown h6 {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 14px;
+}
+.app .markdown h1,
+.app .markdown h2 {
+  font-size: 15px;
+}
+.app .markdown p,
+.app .markdown ul,
+.app .markdown ol,
+.app .markdown blockquote,
+.app .markdown pre,
+.app .markdown table {
+  margin: 0 0 8px;
+}
+.app .markdown ul,
+.app .markdown ol {
+  padding-left: 20px;
+}
+.app .markdown li > ul,
+.app .markdown li > ol {
+  margin: 2px 0;
+}
+.app .markdown code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--soft);
+  font: 12px var(--mono);
+}
+.app .markdown pre {
+  overflow-x: auto;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--soft);
+}
+.app .markdown pre code {
+  padding: 0;
+}
+.app .markdown blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+.app .markdown table {
+  border-collapse: collapse;
+}
+.app .markdown th,
+.app .markdown td {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.app .markdown th {
+  background: var(--soft);
+}
+.app .markdown hr {
+  border: none;
+  border-top: 1px solid var(--line);
+}
+.app .markdown a {
+  color: var(--accent);
+}
+
+/* Results */
+.app .results {
+  display: grid;
+  gap: 10px;
+}
+.app .error-box {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 8px 10px;
+  border-left: 3px solid var(--bad);
+  background: var(--soft);
+}
+.app .error-label {
+  color: var(--bad);
+  font-weight: 600;
+}
+.app .console {
+  max-height: 360px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 4px;
+  background: var(--soft);
+  font: 12px/1.4 var(--mono);
+  white-space: pre;
+}
+.app .console .err,
+.app .console .error {
+  color: var(--bad);
+}
+.app .console .warning {
+  color: var(--warn);
+}
+.app .console .message {
+  color: var(--muted);
+}
+.app .plots {
+  display: grid;
+  gap: 10px;
+}
+.app .plot {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.app .plot img {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+}
+.app .outputs {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app .output {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.app .output-name {
+  font-weight: 600;
+}
+/* The rows shown: a table that scrolls both ways inside a frame, its header staying in view, with faint grid
+   lines and every other row shaded. */
+.app .preview {
+  --grid: color-mix(in srgb, var(--line) 60%, transparent);
+  --stripe: color-mix(in srgb, var(--soft) 70%, transparent);
+  max-height: 24em;
+  overflow: auto;
+  border: 1px solid var(--grid);
+  border-radius: 4px;
+}
+.app .preview table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.app .preview td,
+.app .preview th {
+  max-width: 14em;
+  padding: 2px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  border-right: 1px solid var(--grid);
+  border-bottom: 1px solid var(--grid);
+}
+.app .preview :is(td, th):last-child {
+  border-right: none;
+}
+.app .preview tr:last-child td {
+  border-bottom: none;
+}
+.app .preview tr:nth-child(odd) td {
+  background: var(--stripe);
+}
+.app .preview th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: normal;
+  font-style: italic;
+  background: var(--soft);
+  border-bottom-color: var(--line);
+}
+.app .preview td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.app .preview td.null {
+  color: var(--muted);
+  font-style: italic;
+}
+/* A column shown as HTML: wrapped, and scrolled within a few lines, so one long value doesn't fill the pane. */
+.app .preview td.html {
+  max-width: 24em;
+  min-width: 10em;
+  white-space: normal;
+  vertical-align: top;
+}
+.app .html-cell {
+  max-height: 6em;
+  overflow: auto;
+}
+.app .html-cell img {
+  max-width: 100%;
+  max-height: 5em;
+}
+.app .html-cell :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table) {
+  margin: 0 0 4px;
+  font-size: inherit;
+}
+.app .html-cell :is(ul, ol) {
+  padding-left: 1.4em;
+}
+.app .html-cell a {
+  color: var(--accent);
+}
+.app .preview th .html-toggle {
+  margin: 0 0 0 4px;
+  vertical-align: middle;
+}
+.app .db-status.stopped {
+  color: var(--warn);
+}
+.app button.danger {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: #fff;
+}
+.app label.inline {
+  white-space: nowrap;
+}
+.app .warn {
+  color: var(--warn);
+}
+.app .ok {
+  color: var(--ok);
+}
+.app .note {
+  padding-left: 8px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+
+/* Text to copy by hand when the clipboard is blocked */
+.app .manual-copy textarea {
+  font: 12px/1.45 var(--mono);
+}
+
+/* The Data model tab button stands apart from the query tabs */
+.app .tab.model-tab-button {
+  margin-right: 6px;
+}
+.app .tab.model-tab-button .tab-name {
+  padding-right: 12px;
+}
+
+/* A query tab: the data it uses */
+.app .query-view,
+.app .model-tab {
+  display: grid;
+  gap: 12px;
+}
+.app .data-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+.app .changes {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+.app .statement {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.app .auto-sheet label {
+  color: var(--muted);
+}
+.app .plan {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* The data model: the diagram */
+.app .model-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+/* The ☰ menu, at the head's right end */
+.app .model-menu {
+  position: relative;
+  margin-left: auto;
+  align-self: center;
+}
+.app .model-menu .menu-button {
+  padding: 2px 8px;
+  font-size: 15px;
+  line-height: 1.2;
+}
+.app .model-menu .menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 6px;
+  min-width: 280px;
+  max-width: calc(100vw - 40px);
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+}
+.app .model-menu .menu-group {
+  display: grid;
+}
+.app .model-menu .menu-group + .menu-group {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.app .model-menu .menu-label {
+  padding: 2px 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.app .model-menu .menu-item {
+  padding: 4px 12px 4px 20px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+.app .model-menu .menu-item:hover,
+.app .model-menu .menu-item:focus-visible {
+  background: var(--soft);
+}
+/* Import's "Into" choice (in the ☰ menu): two buttons joined, the chosen one filled */
+.app .menu-switch {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+}
+.app .model-menu .menu-switch {
+  padding: 2px 12px 4px 20px;
+}
+.app .menu-switch .muted {
+  margin-right: 8px;
+}
+.app .menu-choice {
+  padding: 1px 8px;
+  border-radius: 0;
+  background: var(--bg);
+}
+.app .menu-choice + .menu-choice {
+  border-left: none;
+}
+.app .menu-choice:first-of-type {
+  border-radius: 4px 0 0 4px;
+}
+.app .menu-choice:last-of-type {
+  border-radius: 0 4px 4px 0;
+}
+.app .menu-choice.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Jolt Data: the list of datasets, each opening to its description and Import (as the Datasets app) */
+.app .ds-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app .ds-item {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.app .ds-item.open {
+  border-color: var(--accent);
+}
+.app .ds-name {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+  text-align: left;
+}
+.app .ds-name small {
+  flex: none;
+  color: var(--muted);
+  font-weight: normal;
+}
+.app .ds-details {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 0 12px 12px;
+}
+.app .ds-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.app .ds-description p {
+  margin: 0 0 6px;
+  white-space: pre-line;
+}
+.app .diagram-frame {
+  position: relative;
+}
+.app .diagram {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px 6px 0 0;
+  background-color: var(--bg);
+  /* A faint dot grid, so panning is visible. */
+  background-image: radial-gradient(circle, var(--line) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+/* A hand-written query's diagram to build it on by clicking: the whole data model, resized by its corner. */
+.app .builder-diagram {
+  height: 340px;
+  resize: vertical;
+  border-radius: 6px;
+}
+.app .builder-diagram .diagram-svg .col,
+.app .builder-diagram .diagram-svg .head {
+  cursor: pointer;
+}
+/* AI-assisted or Hand-written, at the top of a query */
+.app .mode-choice {
+  font-size: 13px;
+}
+.app .mode-choice .menu-choice {
+  padding: 3px 12px;
+}
+/* A query's diagram of the tables it uses: smaller than the main one, and resized by its corner instead of a grip. */
+.app .query-diagram {
+  height: 260px;
+  resize: vertical;
+  border-radius: 6px;
+}
+.app .query-model .diagram-frame[hidden] {
+  display: none;
+}
+.app .diagram-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+.app .diagram-svg.panning {
+  cursor: grabbing;
+}
+.app .diagram-svg:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.app .diagram-grip {
+  height: 8px;
+  border: 1px solid var(--line);
+  border-top: none;
+  border-radius: 0 0 6px 6px;
+  background: var(--soft);
+  cursor: ns-resize;
+  touch-action: none;
+}
+.app .diagram-grip::after {
+  display: block;
+  width: 32px;
+  height: 2px;
+  margin: 3px auto 0;
+  border-radius: 1px;
+  background: var(--line);
+  content: "";
+}
+.app .zoom-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+}
+.app .zoom-tools button {
+  min-width: 28px;
+  padding: 2px 6px;
+  background: var(--bg);
+  font-size: 12px;
+}
+/* A button that's a symbol (the builder's Undo and Redo), named by its aria-label and title. */
+.app .icon-button {
+  min-width: 30px;
+  padding: 1px 6px;
+  font-size: 16px;
+  line-height: 1.2;
+}
+.app .zoom-tools .zoom-level {
+  min-width: 46px;
+  font-variant-numeric: tabular-nums;
+}
+.app .diagram-empty {
+  position: absolute;
+  inset: 40px 24px auto;
+  display: grid;
+  gap: 4px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Diagram drawing. Colours come from the theme, so dark mode works. */
+.app .diagram-svg text {
+  font: 12px "Segoe UI", system-ui, sans-serif;
+  fill: var(--fg);
+}
+.app .diagram-svg .box {
+  fill: var(--bg);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+/* What the query uses glows (before .selected, so a selection keeps its colour inside the glow), and what it
+   just started to use pulses once. The pulse is PULSE_MS in modelview.js long, and starts --pulse-delay in, so
+   a redraw carries on with it. */
+.app .diagram-svg .table.in-query .box {
+  stroke: var(--glow);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 3px var(--glow)) drop-shadow(0 0 1px var(--glow));
+}
+.app .diagram-svg .rel.in-query .rel-line {
+  stroke: var(--glow);
+  filter: drop-shadow(0 0 2px var(--glow)) drop-shadow(0 0 1px var(--glow));
+}
+.app .diagram-svg .just-added .box,
+.app .diagram-svg .just-added .rel-line {
+  animation: query-pulse 1.2s ease-out var(--pulse-delay, 0ms) 1;
+}
+@keyframes query-pulse {
+  30% {
+    filter: drop-shadow(0 0 10px var(--glow)) drop-shadow(0 0 4px var(--glow));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app .diagram-svg .just-added .box,
+  .app .diagram-svg .just-added .rel-line {
+    animation: none;
+  }
+}
+.app .diagram-svg .table.selected .box {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.app .diagram-svg .table.missing .box {
+  stroke-dasharray: 4 3;
+}
+.app .diagram-svg .table.missing text {
+  fill: var(--muted);
+}
+.app .diagram-svg .head {
+  cursor: move;
+}
+.app .diagram-svg .head-bg {
+  fill: var(--soft);
+  stroke: var(--line);
+}
+.app .diagram-svg .table.selected .head-bg {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+.app .diagram-svg .head-text {
+  font-weight: 600;
+}
+.app .diagram-svg .table.selected .head-text {
+  fill: #fff;
+}
+.app .diagram-svg .col {
+  cursor: crosshair;
+}
+.app .diagram-svg .col-hit {
+  fill: transparent;
+}
+.app .diagram-svg .col:hover .col-hit {
+  fill: var(--soft);
+}
+.app .diagram-svg .col-name.pk {
+  font-weight: 600;
+}
+.app .diagram-svg .col-type {
+  font-size: 11px;
+  fill: var(--muted);
+}
+.app .diagram-svg .col-mark {
+  font-size: 10px;
+}
+.app .diagram-svg .rel {
+  cursor: pointer;
+}
+.app .diagram-svg .rel-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 8;
+}
+.app .diagram-svg .rel-line {
+  fill: none;
+  stroke: var(--muted);
+  /* The same as LINE in diagram.js, which spaces lines that meet one field a line's width apart. */
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.app .diagram-svg .rel:hover .rel-line {
+  stroke: var(--fg);
+}
+.app .diagram-svg .rel.selected .rel-line {
+  stroke: var(--accent);
+}
+.app .diagram-svg .stub-hit {
+  stroke: transparent;
+  stroke-width: 10;
+  cursor: ew-resize;
+}
+.app .diagram-svg .joint {
+  fill: var(--accent);
+  stroke: var(--bg);
+  stroke-width: 1;
+  cursor: ew-resize;
+}
+.app .diagram-svg .corner {
+  fill: var(--bg);
+  stroke: var(--accent);
+  stroke-width: 2;
+  cursor: move;
+}
+.app .diagram-svg .corner.selected {
+  fill: var(--accent);
+}
+.app .diagram-svg .rubber {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  pointer-events: none;
+}
+
+/* The data model: details of the selected table or relationship */
+.app .details {
+  gap: 6px;
+}
+.app .details > * + * {
+  margin-top: 0;
+}
+.app .details-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.app .details-head h3 {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.app input.sql-name.table-name {
+  flex: 1;
+  font-weight: 600;
+}
+.app .table-list,
+.app .notes {
+  margin: 0;
+  padding-left: 18px;
+}
+.app .grid-wrap {
+  overflow-x: auto;
+}
+.app .columns-grid {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.app .columns-grid col.key {
+  width: 30px;
+}
+.app .columns-grid col.type {
+  width: 30%;
+}
+.app .columns-grid col.refs {
+  width: 30%;
+}
+.app .columns-grid th {
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-weight: normal;
+  text-align: left;
+}
+.app .columns-grid td {
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--soft);
+  vertical-align: top;
+}
+.app .columns-grid td:first-child {
+  text-align: center;
+}
+.app .columns-grid input.sql-name,
+.app .columns-grid select {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+}
+.app .header-label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+/* Moving a tab into a window of its own */
+.app .tab .tab-pop {
+  margin-right: 2px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* Shade the small tab buttons under the pointer, so it's clear which one a click will hit. The shade is
+   mixed from the text colour, so it shows on the active and inactive tab backgrounds, light or dark. */
+.app .tab .tab-pop:hover:not(:disabled),
+.app .tab .tab-close:hover:not(:disabled),
+.app .tab .tab-pop:focus-visible,
+.app .tab .tab-close:focus-visible {
+  background: var(--line);
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  color: var(--fg);
+}
+/* Closing is the one to be careful with, so it turns red. */
+.app .tab .tab-close:hover:not(:disabled),
+.app .tab .tab-close:focus-visible {
+  background: color-mix(in srgb, var(--bad) 18%, transparent);
+  color: var(--bad);
+}
+.app .tab.popped .tab-name {
+  font-style: italic;
+  color: var(--muted);
+}
+.app .tab.popped .tab-pop {
+  color: var(--accent);
+}
+.app .popped-note {
+  justify-items: start;
+}
+.app.popout {
+  box-sizing: border-box;
+  min-height: 100vh;
+}
+.app .popout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.app .popout-head h1 {
+  margin: 0;
+}
+/* In a window, the diagram fills the height, and the details sit beside it when there's room. */
+.app.popout .model-tab .diagram {
+  height: calc(100vh - 250px) !important;
+  min-height: 280px;
+}
+.app.popout .diagram-grip {
+  display: none;
+}
+/* The placeholder for the closed Jolt Data panel. */
+.app.popout .model-tab > span:empty {
+  display: none;
+}
+@media (min-width: 900px) {
+  /* The window is exactly its height: the tab takes what the title leaves, and the diagram what the
+     model's head and toolbar leave, so it's as large as it can be. */
+  .app.popout {
+    height: 100vh;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .app.popout > .model-view {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .app.popout .model-tab {
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 24vw, 320px);
+    grid-template-rows: minmax(0, auto) minmax(0, 1fr);
+    min-height: 0;
+  }
+  /* Placed by hand: the diagram down the left, and the Jolt Data panel (when open) above the details on
+     the right. Each scrolls in its own box, so opening a dataset never pushes anything under the diagram. */
+  .app.popout .model-tab > .model-main {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .app.popout .model-tab > .jolt-data {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .app.popout .model-tab > .details {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .app.popout .model-tab > .jolt-data,
+  .app.popout .model-tab > .details {
+    align-self: start;
+    max-height: 100%;
+    box-sizing: border-box;
+    overflow-y: auto;
+  }
+  .app.popout .model-main .diagram-frame {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 280px;
+  }
+  .app.popout .model-main .diagram {
+    flex: 1;
+    height: auto !important;
+    min-height: 0;
+  }
+}
+
+/* The fallback when a window can't be opened: a panel floating over the task pane */
+.app .float-win {
+  position: fixed;
+  top: 40px;
+  left: 6px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: calc(100vw - 12px);
+  height: 70vh;
+  min-width: 220px;
+  min-height: 160px;
+  overflow: hidden;
+  resize: both;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+}
+.app .float-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.app .float-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app .float-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px;
+  overflow: auto;
+}

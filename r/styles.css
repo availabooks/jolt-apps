@@ -140,7 +140,9 @@
   font-weight: 600;
 }
 .app .tab .tab-close {
-  padding: 5px 8px 5px 0;
+  margin-right: 4px;
+  padding: 2px 5px;
+  border-radius: 4px;
   color: var(--muted);
   font-size: 11px;
 }
@@ -406,4 +408,114 @@
 .app .preview td.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* A tab's view */
+.app .analysis-view {
+  display: grid;
+  gap: 12px;
+}
+
+/* Moving a tab into a window of its own */
+.app .tab .tab-pop {
+  margin-right: 2px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.app .tab .tab-pop:last-child {
+  margin-right: 4px;
+}
+/* Shade the small tab buttons under the pointer, so it's clear which one a click will hit. The shade is
+   mixed from the text colour, so it shows on the active and inactive tab backgrounds, light or dark. */
+.app .tab .tab-pop:hover:not(:disabled),
+.app .tab .tab-close:hover:not(:disabled),
+.app .tab .tab-pop:focus-visible,
+.app .tab .tab-close:focus-visible {
+  background: var(--line);
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  color: var(--fg);
+}
+/* Closing is the one to be careful with, so it turns red. */
+.app .tab .tab-close:hover:not(:disabled),
+.app .tab .tab-close:focus-visible {
+  background: color-mix(in srgb, var(--bad) 18%, transparent);
+  color: var(--bad);
+}
+.app .tab.popped .tab-name {
+  font-style: italic;
+  color: var(--muted);
+}
+.app .tab.popped .tab-pop {
+  color: var(--accent);
+}
+.app .popped-note {
+  justify-items: start;
+}
+.app.popout {
+  box-sizing: border-box;
+  min-height: 100vh;
+}
+.app .popout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.app .popout-head h1 {
+  margin: 0;
+}
+/* In a window, plots sit side by side when there's room, and the console can be taller. */
+.app.popout .plots {
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+}
+.app.popout .console {
+  max-height: 60vh;
+}
+
+/* The fallback when a window can't be opened: a panel floating over the task pane */
+.app .float-win {
+  position: fixed;
+  top: 40px;
+  left: 6px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: calc(100vw - 12px);
+  height: 70vh;
+  min-width: 220px;
+  min-height: 160px;
+  overflow: hidden;
+  resize: both;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+}
+.app .float-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.app .float-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app .float-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px;
+  overflow: auto;
 }

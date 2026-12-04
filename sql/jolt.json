@@ -1,0 +1,20 @@
+{
+  "id": "jolt/sql",
+  "name": "SQL for Excel",
+  "version": "0.1.0",
+  "description": "Runs SQL (PostgreSQL, through PGlite) on the tables in your workbook and writes the results back to Excel. Builds a data model of your tables and their keys, and a prompt that tells your AI assistant about it, so it can write the SQL for you.",
+  "permissions": {
+    "hosts": [
+      "excel"
+    ],
+    "network": [
+      "https://cdn.jsdelivr.net"
+    ]
+  },
+  "funding": [],
+  "entry": "index.html",
+  "autoRun": "main.js#autoRun",
+  "cloudflare": {
+    "worker": "sql"
+  }
+}
