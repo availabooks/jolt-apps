@@ -1,5 +1,5 @@
 {
-  "id": "jolt/workbook-map",
+  "id": "joltautomations/workbook-map",
   "name": "Workbook Map",
   "version": "1.0.0",
   "description": "A searchable list of everything in the workbook: sheets (including hidden ones), tables, PivotTables, charts and named ranges. Click to go to any of them, or add a Contents sheet of links.",
