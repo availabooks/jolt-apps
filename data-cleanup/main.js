@@ -4,7 +4,7 @@ import { columnLetters, findIssues } from "./analyze.js";
 
 /**
  * Data Cleanup: select some data (or click one cell inside it) and get a list of what's wrong with it,
- * each with a one-click fix and an Undo.
+ * each with a one-click fix. Every fix can be undone, newest first.
  *
  * How it talks to Excel: every Office call goes through `jolt.run(async (context) => …)`, which is
  * Excel.run. Values are read with `load` + `context.sync()`, and writes are batched into one sync.
@@ -27,7 +27,13 @@ const target = van.state(/** @type {Target | null} */ (null));
 const issues = van.state(/** @type {Issue[]} */ ([]));
 const headers = van.state(true);
 const busy = van.state("");
-const undo = van.state(/** @type {Undo | null} */ (null));
+/** Fixes that can be undone, oldest first. Each holds what the cells held before, so only the last few are kept. */
+const undo = van.state(/** @type {Undo[]} */ ([]));
+const MAX_UNDO = 20;
+/** @param {Undo} u */
+const remember = (u) => {
+  undo.val = [...undo.val, u].slice(-MAX_UNDO);
+};
 const stats = van.state(/** @type {{ cells: number, rows: number }} */ ({ cells: 0, rows: 0 }));
 
 /** The block to clean: the selection, or the data around the active cell when only one cell is selected. */
@@ -102,11 +108,11 @@ async function fixCells(t, issue) {
     const cells = fixes.map((f) => block.getCell(f.row, f.col));
     for (const c of cells) c.load("address,formulas,numberFormat");
     await context.sync();
-    undo.val = {
+    remember({
       label: issue.title,
       sheet: t.sheet,
       cells: cells.map((c) => ({ address: splitAddress(c.address)[1], formula: c.formulas[0][0], numberFormat: c.numberFormat[0][0] })),
-    };
+    });
     fixes.forEach((f, i) => {
       cells[i].values = [[f.to]];
       if (f.numberFormat) cells[i].numberFormat = [[f.numberFormat]];
@@ -133,11 +139,11 @@ async function removeRows(t, issue) {
     const changed = block.getRow(firstRow).getResizedRange(t.rows - firstRow - 1, 0);
     changed.load("address,formulasR1C1,numberFormat");
     await context.sync();
-    undo.val = {
+    remember({
       label: issue.title,
       sheet: t.sheet,
       block: { address: splitAddress(changed.address)[1], formulasR1C1: changed.formulasR1C1, numberFormat: changed.numberFormat },
-    };
+    });
     const keep = changed.formulasR1C1.map((row, i) => ({ row, format: changed.numberFormat[i], i: i + firstRow })).filter((r) => !remove.has(r.i));
     const empty = () => Array.from({ length: t.cols }, () => "");
     const general = () => Array.from({ length: t.cols }, () => "General");
@@ -149,8 +155,9 @@ async function removeRows(t, issue) {
   await count({ rows: remove.size });
 }
 
+/** Undo the newest fix not undone yet. */
 async function undoLast() {
-  const u = undo.val;
+  const u = undo.val[undo.val.length - 1];
   if (!u) return;
   await work("Undoing…", async () => {
     await jolt.run(async (context) => {
@@ -167,7 +174,7 @@ async function undoLast() {
       }
       await context.sync();
     });
-    undo.val = null;
+    undo.val = undo.val.slice(0, -1);
     await analyze({ guessHeaders: false });
     jolt.notify(`Undid "${u.label}".`, "success");
   });
@@ -291,14 +298,17 @@ const App = () =>
         ul({ class: "issues" }, ...issues.val.map(IssueRow)),
         div(
           { class: "toolbar" },
-          () => (undo.val ? button({ onclick: undoLast, disabled: () => !!busy.val }, `Undo "${undo.val.label}"`) : span()),
+          () => {
+            const last = undo.val[undo.val.length - 1];
+            return last ? button({ onclick: undoLast, disabled: () => !!busy.val }, `Undo "${last.label}"`) : span();
+          },
           button({ onclick: makeTable, disabled: () => !!busy.val }, "Convert to table"),
         ),
       );
     },
     () =>
       stats.val.cells || stats.val.rows
-        ? small({ class: "stats" }, `Fixed with Data Cleanup so far:${stats.val.cells.toLocaleString()} cells, ${stats.val.rows.toLocaleString()} rows.`)
+        ? small({ class: "stats" }, `Fixed with Data Cleanup so far: ${stats.val.cells.toLocaleString()} cells, ${stats.val.rows.toLocaleString()} rows.`)
         : span(),
   );
 

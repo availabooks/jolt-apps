@@ -25,11 +25,17 @@
  *   select: cells to point out when there is no automatic fix
  */
 
-/** Spaces that don't belong: at either end, doubled, or the non-breaking kind pasted from web pages. */
-const BAD_SPACE = /^[\s\u00a0]|[\s\u00a0]$|[\s\u00a0]{2,}|\u00a0/;
-
-/** @param {string} s */
-export const tidySpaces = (s) => s.replace(/[\s\u00a0]+/g, " ").trim();
+/**
+ * The text with spaces that don't belong taken out: at either end, doubled, tabs, or the non-breaking kind
+ * pasted from web pages. Line breaks typed in a cell (Alt+Enter) are kept; spaces around them go.
+ * @param {string} s
+ */
+export const tidySpaces = (s) =>
+  s
+    .split("\n")
+    .map((line) => line.replace(/[^\S\n]+/g, " ").trim())
+    .join("\n")
+    .replace(/^\n+|\n+$/g, "");
 
 /**
  * A number typed or imported as text: "1,234.50", "$99", "(42)", "-3.5", "12%", " 7 ".
@@ -88,7 +94,7 @@ export function findIssues(values, formulas, { headers }) {
     for (let c = 0; c < values[r].length; c++) {
       const v = values[r][c];
       if (typeof v !== "string" || !constant(r, c)) continue;
-      if (BAD_SPACE.test(v)) spaces.push({ row: r, col: c, from: v, to: tidySpaces(v) });
+      if (tidySpaces(v) !== v) spaces.push({ row: r, col: c, from: v, to: tidySpaces(v) });
       // Header names stay text even when they look like numbers ("2024").
       const n = r >= first ? parseTextNumber(v) : null;
       if (n) textNumbers.push({ row: r, col: c, from: v, to: n.value, numberFormat: n.numberFormat });
@@ -102,7 +108,8 @@ export function findIssues(values, formulas, { headers }) {
   const seen = new Set();
   for (let r = first; r < values.length; r++) {
     const row = values[r];
-    if (row.every(isBlank)) {
+    // A row whose formulas show nothing isn't blank: removing it would delete the formulas.
+    if (row.every((v, c) => isBlank(v) && constant(r, c))) {
       blankRows.push(r);
       continue;
     }
@@ -139,7 +146,7 @@ export function findIssues(values, formulas, { headers }) {
     {
       key: "spaces",
       title: "Extra spaces",
-      detail: "Spaces at the start or end, doubled spaces, or non-breaking spaces. They make lookups and matches fail.",
+      detail: "Spaces at the start or end, doubled spaces, tabs, or non-breaking spaces. They make lookups and matches fail. Line breaks in a cell are kept.",
       count: spaces.length,
       cells: spaces,
     },
@@ -153,7 +160,7 @@ export function findIssues(values, formulas, { headers }) {
     {
       key: "blankRows",
       title: "Blank rows",
-      detail: "Empty rows inside the data break sorting, filtering and PivotTables.",
+      detail: "Empty rows inside the data break sorting, filtering and PivotTables. Rows with formulas are never counted, even when they show nothing.",
       count: blankRows.length,
       rows: blankRows,
     },
